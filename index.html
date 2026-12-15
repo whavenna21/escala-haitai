@@ -210,17 +210,17 @@ const toast=(m)=>{const t=$('#toast');t.textContent=m;t.style.display='block';cl
 const KEY='haitai-escala-v1';
 function defState(){
   const names=['Izadora','Débora','Jairo','JB'];
-  return {v:1,
+  return {v:2,
     persons:names.map((n,i)=>({id:'p'+i,name:n,color:PAL[i],active:true,jornada:null})),
     startDate:'2026-12-14',startOffset:2,allowDouble:false,
-    policies:[{id:'pol0',from:'2026-12-14',hours:42,wdMax:8,sabH:null,ent:'08:00',int:60,entSab:'08:00',intSab:60}],
+    policies:[{id:'pol0',from:'2026-12-14',hours:40,wdMax:8,satMax:8,sabH:null,ent:'08:00',int:60,entSab:'08:00',intSab:60}],
     dates:{},overrides:{'2026-12-14':{p3:{d:5,auth:true}}},frozen:{},realized:{},
     log:[{ts:new Date().toISOString(),msg:'Escala iniciada: Izadora 16/12, Débora 17/12, Jairo 18/12 e JB no sábado 19/12 (exceção administrativa).'}],
     logo:null};
 }
 let S=null;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!Array.isArray(S.persons))S=defState();
-const migrate=()=>S.policies.forEach(p=>{if(p.wdMax==null){p.wdMax=8;p.sabH=null;p.ent='08:00';p.entSab='08:00'}});migrate();
+const migrate=()=>S.policies.forEach(p=>{if(p.wdMax==null){p.wdMax=8;p.sabH=null;p.ent='08:00';p.entSab='08:00'}if(p.satMax==null)p.satMax=8});if((S.v||1)<2){const p0=S.policies.find(p=>p.id==='pol0');if(p0&&+p0.hours===42){p0.hours=40;S.log.unshift({ts:new Date().toISOString(),msg:'Jornada ajustada para 40h (8h por dia, das 08:00 às 17:00 com 1h de almoço), dentro do limite de 42h da EC 141/2026.'})}S.v=2}migrate();
 let cache={},DB=null,saveT=null;
 function persist(){
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
@@ -232,12 +232,13 @@ function log(msg){S.log.unshift({ts:new Date().toISOString(),msg});if(S.log.leng
 /* ---------- jornada ---------- */
 const sortedPol=()=>[...S.policies].sort((a,b)=>a.from<b.from?-1:1);
 function policyFor(wk){const ps=sortedPol();let p=ps[0];for(const x of ps)if(x.from<=wk)p=x;return p}
-function split(H,pol){if(pol.sabH!=null&&pol.sabH!==''){const sab=Math.min(+pol.sabH,H);return{sab,wd:(H-sab)/4}}const wd=Math.min(+pol.wdMax||H/5,H/5);return{wd,sab:H-4*wd}}
+function split(H,pol){if(pol.sabH!=null&&pol.sabH!==''){const sab=Math.min(+pol.sabH,H);return{sab,wd:(H-sab)/4}}const wd=Math.min(+pol.wdMax||H/5,H/5);return{wd,sab:Math.max(0,Math.min(pol.satMax!=null&&pol.satMax!==''?+pol.satMax:Infinity,H-4*wd))}}
 function calcHours(H,pol,hol,d){const{sab,wd}=split(H,pol);return [0,1,2,3,4,5,6].map(i=>i===6||hol[i]==='feriado'||i===d?0:(i===5?sab:wd))}
 function polWarn(pol){
   const w=[],{sab,wd}=split(+pol.hours,pol);
   if(pol.sabH!=null&&pol.sabH!==''&&+pol.sabH>+pol.hours)w.push('as horas do sábado são maiores que a jornada semanal.');
   if(wd>8.001)w.push(`a jornada de seg. a sex. (${fmtH(wd)}) passa de 8h por dia.`);
+  const tot=4*wd+sab;if(tot<+pol.hours-.01)w.push(`a jornada de ${fmtH(+pol.hours)} não cabe na semana: com 4 dias úteis de ${fmtH(wd)} e sábado de até ${fmtH(sab)}, o máximo é ${fmtH(tot)}. Faltam ${fmtH(+pol.hours-tot)} por semana. Ajuste a jornada para ${fmtH(tot)} ou aumente o limite do sábado.`);
   if(sab>10.001)w.push(`o sábado ficaria com ${fmtH(sab)}, acima de 10h (limite com horas extras da CLT). Reduza a jornada semanal.`);
   if(wd>6&&+pol.int<60)w.push('para jornadas acima de 6h o intervalo mínimo é de 1h (seg. a sex.).');
   if(sab>6&&+pol.intSab<60)w.push('para jornadas acima de 6h o intervalo mínimo é de 1h (sábado).');
@@ -286,7 +287,7 @@ function computeWeek(wk,counts){
   });
   if(!act.length)issues.push({msg:'Não há vendedores ativos.'});
   return{wk,days,hol,assign,manual,auth,issues,needFolga,jor,hrs,
-    pol:{hours:+pol.hours,sabH:pol.sabH,wdMax:pol.wdMax},persons:act.map(p=>({id:p.id,name:p.name,color:p.color}))};
+    pol:{hours:+pol.hours,sabH:pol.sabH,wdMax:pol.wdMax,satMax:pol.satMax},persons:act.map(p=>({id:p.id,name:p.name,color:p.color}))};
 }
 function ensure(wk){
   const start=monday(S.startDate);
@@ -385,7 +386,7 @@ function weekGrid(W,wk){
       return`<td class="${cls}"><button data-a="cell" data-v="${d}|${p.id}" title="Previsto ${fmtH(W.hrs[p.id][i])}"><span class="${ed?'ed':''}">${fmtH(ed?S.realized[k]:W.hrs[p.id][i])}</span></button></td>`;
     }).join('');
     const sc=t.past?`<small class="${t.saldo<-.01?'neg':t.saldo>.01?'pos':'mut'}" title="Saldo até hoje">${Math.abs(t.saldo)<.01?'saldo 0':fmtH(t.saldo,1)}</small>`:'';
-    return`<tr><td class="nmc"><div class="who"><span class="av" style="--pc:${p.color}">${esc(ini(p.name))}</span><span class="n">${esc(p.name)}</span></div></td>${cells}<td class="hrc" title="Previsto na semana">${fmtH(t.prev)}${sc}</td></tr>`;
+    return`<tr><td class="nmc"><div class="who"><span class="av" style="--pc:${p.color}">${esc(ini(p.name))}</span><span class="n">${esc(p.name)}</span></div></td>${cells}<td class="hrc" title="Previsto na semana">${fmtH(t.prev)}${Math.abs(t.prev-t.jor)>.01?`<small class="neg">meta ${fmtH(t.jor)}</small>`:''}${sc}</td></tr>`;
   }).join('');
   return`<table class="wk"><thead><tr><th class="nm"></th>${th}<th class="hr">Horas</th></tr></thead><tbody>${rows}</tbody></table>
   <div class="legend"><span><i style="background:var(--sat)"></i>Sábado: trabalho obrigatório</span><span><i style="background:var(--sun)"></i>Domingo: folga coletiva</span><span>✎ ajuste manual</span><span>Toque num dia para trocar a folga ou lançar horas</span></div>`;
@@ -451,6 +452,7 @@ function polForm(){
    <label class="fld">Máximo por dia (seg. a sex.)<input name="wdMax" inputmode="decimal" value="${fmtH(+p.wdMax||8)}"></label>
    <label class="fld">Entrada (seg. a sex.)<input type="time" name="ent" value="${p.ent}"></label>
    <label class="fld">Intervalo seg. a sex. (min)<input type="number" name="int" min="0" step="5" value="${p.int}"></label>
+   <label class="fld">Máximo no sábado<input name="satMax" inputmode="decimal" value="${fmtH(+(p.satMax??8))}"></label>
    <label class="fld">Entrada (sábado)<input type="time" name="entSab" value="${p.entSab}"></label>
    <label class="fld">Intervalo sábado (min)<input type="number" name="intSab" min="0" step="5" value="${p.intSab}"></label>
    <label class="fld">Vale a partir de<input type="date" name="from" value="${nm}"></label>
@@ -481,9 +483,9 @@ function rConfig(){
 function bindConfig(){
   const f=$('#polF');
   const upd=()=>{
-    const o=Object.fromEntries(new FormData(f));const pol={...o,sabH:null,wdMax:parseH(o.wdMax),hours:+o.hours};
+    const o=Object.fromEntries(new FormData(f));const pol={...o,sabH:null,wdMax:parseH(o.wdMax),satMax:parseH(o.satMax),hours:+o.hours};
     const{wd,sab}=split(pol.hours,pol);
-    $('#pv').innerHTML=`<div>Seg. a sex.<b>${fmtH(wd)}/dia</b>${o.ent} às ${addTime(o.ent,wd+(+o.int||0)/60)}</div><div>Sábado (complemento)<b>${fmtH(sab)}</b>${o.entSab} às ${addTime(o.entSab,sab+(+o.intSab||0)/60)}</div><div>Total na semana<b>${fmtH(wd*4+sab)}</b>5 dias trabalhados</div>`;
+    $('#pv').innerHTML=`<div>Seg. a sex.<b>${fmtH(wd)}/dia</b>${o.ent} às ${addTime(o.ent,wd+(+o.int||0)/60)}</div><div>Sábado (complemento)<b>${fmtH(sab)}</b>${o.entSab} às ${addTime(o.entSab,sab+(+o.intSab||0)/60)}</div><div>Total na semana<b class="${wd*4+sab<pol.hours-.01?'neg':''}">${fmtH(wd*4+sab)}</b>${wd*4+sab<pol.hours-.01?`faltam ${fmtH(pol.hours-wd*4-sab)} para ${fmtH(pol.hours)}`:'5 dias trabalhados'}</div>`;
     $('#pw').innerHTML=polWarn(pol).map(w=>`<p class="warn">⚠ ${esc(w)}</p>`).join('');
   };
   f.addEventListener('input',upd);upd();
@@ -493,7 +495,8 @@ function bindConfig(){
     let m=monday(o.from);if(m!==o.from)m=addDays(m,7);
     const wm=parseH(o.wdMax);
     if(isNaN(wm)||wm<=0||wm>10)return toast('Máximo diário inválido.');
-    const np={from:m,hours:+o.hours,wdMax:wm,sabH:null,ent:o.ent,int:+o.int,entSab:o.entSab,intSab:+o.intSab};
+    const sm=parseH(o.satMax);if(isNaN(sm)||sm<0||sm>10)return toast('Máximo do sábado inválido.');
+    const np={from:m,hours:+o.hours,wdMax:wm,satMax:sm,sabH:null,ent:o.ent,int:+o.int,entSab:o.entSab,intSab:+o.intSab};
     const ex=S.policies.find(p=>p.from===m);if(ex)Object.assign(ex,np);else S.policies.push({id:uid(),...np});
     log(`Jornada de ${np.hours}h a partir de ${dfull(m)}: até ${fmtH(wm)} por dia de seg. a sex. e ${fmtH(split(np.hours,np).sab)} no sábado, entrada ${np.ent}.`);
     save();render();toast(m!==o.from?`Vale a partir da segunda-feira ${dfull(m)}.`:'Jornada atualizada.');
