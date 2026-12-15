@@ -210,7 +210,7 @@ const toast=(m)=>{const t=$('#toast');t.textContent=m;t.style.display='block';cl
 const KEY='haitai-escala-v1';
 function defState(){
   const names=['Izadora','Débora','Jairo','JB'];
-  return {v:2,
+  return {v:3,
     persons:names.map((n,i)=>({id:'p'+i,name:n,color:PAL[i],active:true,jornada:null})),
     startDate:'2026-12-14',startOffset:2,allowDouble:false,
     policies:[{id:'pol0',from:'2026-12-14',hours:40,wdMax:8,satMax:8,sabH:null,ent:'08:00',int:60,entSab:'08:00',intSab:60}],
@@ -220,7 +220,17 @@ function defState(){
 }
 let S=null;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!Array.isArray(S.persons))S=defState();
-const migrate=()=>S.policies.forEach(p=>{if(p.wdMax==null){p.wdMax=8;p.sabH=null;p.ent='08:00';p.entSab='08:00'}if(p.satMax==null)p.satMax=8});if((S.v||1)<2){const p0=S.policies.find(p=>p.id==='pol0');if(p0&&+p0.hours===42){p0.hours=40;S.log.unshift({ts:new Date().toISOString(),msg:'Jornada ajustada para 40h (8h por dia, das 08:00 às 17:00 com 1h de almoço), dentro do limite de 42h da EC 141/2026.'})}S.v=2}migrate();
+const migrate=()=>{
+  if((S.v||1)<3){
+    const b=S.policies.find(p=>p.id==='pol0')||S.policies[0]||{};
+    S.policies=[{id:'pol0',from:S.startDate,hours:40,wdMax:8,satMax:8,sabH:null,ent:'08:00',int:60,entSab:'08:00',intSab:60}];
+    for(const k in S.frozen)delete S.frozen[k];
+    S.log.unshift({ts:new Date().toISOString(),msg:'Escala montada com 40h semanais: 8h por dia, das 08:00 às 17:00 com 1h de almoço, inclusive no sábado.'});
+    S.v=3;return true;
+  }
+  S.policies.forEach(p=>{if(p.wdMax==null)p.wdMax=8;if(p.satMax==null)p.satMax=8});return false;
+};
+let needSave=migrate();
 let cache={},DB=null,saveT=null;
 function persist(){
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
@@ -446,7 +456,7 @@ function rEquipe(){
 
 /* ---------- configurações ---------- */
 function polForm(){
-  const p=policyFor(CURWK),nm=addDays(CURWK,7);
+  const p=policyFor(CURWK),nm=CURWK;
   return`<form id="polF"><div class="fgrid">
    <label class="fld">Jornada semanal<select name="hours">${[42,40,44,36].map(h=>`<option ${+p.hours===h?'selected':''} value="${h}">${h} horas</option>`).join('')}</select></label>
    <label class="fld">Máximo por dia (seg. a sex.)<input name="wdMax" inputmode="decimal" value="${fmtH(+p.wdMax||8)}"></label>
@@ -679,7 +689,7 @@ document.addEventListener('submit',e=>{
   log(`${n} adicionado(a) à equipe.`);save();render();
 });
 
-applyTheme();render();
+applyTheme();render();if(needSave&&!(window.claude&&claude.use)){needSave=false;persist()}
 
 /* ---------- nuvem e downloads (quando disponíveis) ---------- */
 if(window.claude&&claude.use){
@@ -689,9 +699,10 @@ if(window.claude&&claude.use){
     const ref=db.doc('escala/state');
     ref.get().then(snap=>{
       DB=db;
-      if(snap.exists){try{const o=JSON.parse(snap.data().json);if(o&&Array.isArray(o.persons)){S=o;migrate();cache={};try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}}catch(e){}}
+      if(snap.exists){try{const o=JSON.parse(snap.data().json);if(o&&Array.isArray(o.persons)){S=o;if(migrate())needSave=true;cache={};try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}}catch(e){}}
       if(!$('#modal').innerHTML)render();
-      ref.onSnapshot(s=>{if(!s.exists||s.metadata?.hasPendingWrites)return;try{const j=s.data().json;if(j!==JSON.stringify(S)){S=JSON.parse(j);cache={};if(!$('#modal').innerHTML&&!document.activeElement?.matches('input,select'))render()}}catch(e){}});
+      if(needSave){needSave=false;persist()}
+      ref.onSnapshot(s=>{if(!s.exists||s.metadata?.hasPendingWrites)return;try{const j=s.data().json;if(j!==JSON.stringify(S)){S=JSON.parse(j);if(migrate())persist();cache={};if(!$('#modal').innerHTML&&!document.activeElement?.matches('input,select'))render()}}catch(e){}});
     }).catch(()=>{});
   }).catch(()=>{});
 }
